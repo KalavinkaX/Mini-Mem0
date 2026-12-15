@@ -1,0 +1,13 @@
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+.pytest_cache/
+data/
+*.egg-info/
+/tests/
+/examples/
+/AGENTS.md
+/docs/design.md
+/docs/initial-sqlite-design.md
