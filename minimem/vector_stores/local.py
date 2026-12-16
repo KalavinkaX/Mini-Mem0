@@ -4,7 +4,7 @@ import math
 from heapq import nlargest
 from pathlib import Path
 
-from .base import BaseVectorStore, Hit
+from .base import BaseVectorStore, Hit, Record
 
 
 class LocalVectorStore(BaseVectorStore):
@@ -17,24 +17,36 @@ class LocalVectorStore(BaseVectorStore):
                 if len(json.loads(next(f))['vector']) != dimensions:
                     raise ValueError('已有集合维度不匹配')
 
-    def _insert(self, memory_id, user_id, text, vector):
-        row = dict(id=memory_id, user_id=user_id, text=text, vector=vector)
+    def _insert_batch(self, rows):
         with self.file.open('a', encoding='utf-8') as f:
-            f.write(json.dumps(row, ensure_ascii=False) + '\n')
+            for key, payload, vector in rows:
+                f.write(json.dumps(dict(id=key, vector=vector, **payload), ensure_ascii=False) + '\n')
 
-    def _search(self, user_id, vector, top_k):
-        if not self.file.exists():
-            return []
-        norm = math.hypot(*vector)
-
-        def hits():
+    def _rows(self, user_id):
+        if self.file.exists():
             with self.file.open(encoding='utf-8') as f:
                 for line in f:
                     row = json.loads(line)
-                    if row['user_id'] != user_id:
-                        continue
-                    other = row['vector']
-                    score = math.sumprod(vector, other) / (norm * math.hypot(*other))
-                    yield Hit(row['id'], row['text'], score)
+                    if row['user_id'] == user_id:
+                        yield row
+
+    def _lookup(self, user_id, hashes):
+        found = {}
+        for row in self._rows(user_id):
+            digest = row.get('hash') or Record(row['text']).digest
+            if digest in hashes:
+                found[digest] = row['id']
+        return found
+
+    def _search(self, user_id, vector, top_k, day):
+        norm = math.hypot(*vector)
+
+        def hits():
+            for row in self._rows(user_id):
+                if row.get('expiry_day') is not None and row['expiry_day'] < day:
+                    continue
+                other = row['vector']
+                score = math.sumprod(vector, other) / (norm * math.hypot(*other))
+                yield Hit(row['id'], row['text'], score)
 
         return nlargest(top_k, hits(), key=lambda hit: hit.score)

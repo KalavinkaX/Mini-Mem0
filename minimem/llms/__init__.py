@@ -1,18 +1,11 @@
 import os
 from contextlib import ExitStack
-from typing import Literal
 
 from openai import OpenAI
-from pydantic import Field
 
-from ..config import _Config
+from ..config import LLMConfig
 from .base import BaseLLM
 from .openai_compatible import OpenAICompatibleLLM
-
-
-class LLMConfig(_Config):
-    provider: Literal['openai_compatible'] = 'openai_compatible'
-    model: str = Field(min_length=1)
 
 
 def create_llm(config: LLMConfig, resources: ExitStack) -> BaseLLM:

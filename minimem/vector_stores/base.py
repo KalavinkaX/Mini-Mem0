@@ -1,8 +1,28 @@
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from uuid import uuid4
+
+
+@dataclass(frozen=True)
+class Record:
+    text: str
+    expires_on: date | None = None
+
+    @property
+    def digest(self) -> str:
+        # 同一句临时事实在不同截止日可以再次发生。
+        expiry = self.expires_on.isoformat() if self.expires_on else ''
+        return sha256(f'{expiry}\0{self.text.strip()}'.encode()).hexdigest()
+
+    def payload(self, user_id: str) -> dict:
+        return dict(user_id=user_id, text=self.text, hash=self.digest,
+                    attributed_to='user', created_at=datetime.now(UTC).isoformat(),
+                    memory_type='temporary' if self.expires_on else 'long_term',
+                    expires_on=self.expires_on.isoformat() if self.expires_on else None,
+                    expiry_day=self.expires_on.toordinal() if self.expires_on else None)
 
 
 @dataclass(frozen=True)
@@ -27,24 +47,40 @@ class BaseVectorStore(ABC):
             raise ValueError('向量维度不匹配、为零或包含非有限值')
 
     def add(self, *, user_id: str, text: str, vector: list[float]) -> str:
-        self._validate(user_id, vector)
-        if not text.strip():
-            raise ValueError('文本不能为空')
-        memory_id = str(uuid4())
-        self._insert(memory_id, user_id, text, vector)
-        return memory_id
+        return self.add_batch(user_id=user_id, records=[Record(text)], vectors=[vector])[0]
 
-    def search(self, *, user_id: str, vector: list[float], top_k: int = 5) -> list[Hit]:
+    def add_batch(self, *, user_id: str, records: list[Record], vectors: list[list[float]]) -> list[str]:
+        rows = []
+        for record, vector in zip(records, vectors, strict=True):
+            self._validate(user_id, vector)
+            if not record.text.strip():
+                raise ValueError('文本不能为空')
+            rows.append((str(uuid4()), record.payload(user_id), vector))
+        if rows:
+            self._insert_batch(rows)
+        return [row[0] for row in rows]
+
+    def lookup(self, user_id: str, hashes: set[str]) -> dict[str, str]:
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError('缺少 user_id')
+        return self._lookup(user_id, hashes) if hashes else {}
+
+    def search(self, *, user_id: str, vector: list[float], top_k: int = 5,
+               as_of: date | None = None) -> list[Hit]:
         self._validate(user_id, vector)
         if top_k < 1:
             raise ValueError('top_k 必须为正数')
-        return self._search(user_id, vector, top_k)
+        day = as_of or datetime.now(UTC).date()
+        return self._search(user_id, vector, top_k, day.toordinal())
 
     @abstractmethod
-    def _insert(self, memory_id, user_id, text, vector): ...
+    def _insert_batch(self, rows): ...
 
     @abstractmethod
-    def _search(self, user_id, vector, top_k) -> list[Hit]: ...
+    def _lookup(self, user_id, hashes) -> dict[str, str]: ...
+
+    @abstractmethod
+    def _search(self, user_id, vector, top_k, day) -> list[Hit]: ...
 
     def close(self):
         pass

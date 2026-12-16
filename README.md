@@ -2,7 +2,31 @@
 
 面向多用户 Agent 的跨会话记忆检索组件。应用提供要保存的事实和可信用户标识，Mini-Mem0 将文本与向量一起持久化，在新会话中按用户范围召回相关事实。
 
-当前版本实现了 Embedding 适配、向量存储和检索。应用负责决定哪些内容值得保存，以及如何将召回结果注入模型上下文。核心模块可独立使用，无需安装 Mem0 SDK。
+`MiniMemory` 支持直接保存已确认的事实，也支持从对话中增量提取用户事实。推理模式先召回同一用户的 10 条相关有效记忆，再调用兼容 OpenAI JSON 模式的对话模型。系统校验来源和期限，按用户去重后批量编码写入。核心模块可独立使用，无需安装 Mem0 SDK。
+
+## 增量写入
+
+在配置的 `embedder`、`vector_store` 之外提供 `llm` 即可启用提取。运行下例需要配置 `SILICONFLOW_API_KEY`、`SILICONFLOW_EMBEDDING_MODEL` 和 `SILICONFLOW_LLM_MODEL`，并按实际模型设置向量维度。对话和召回的历史文本会发送至模型服务。
+
+```python
+import os
+from dotenv import load_dotenv
+from minimem import MiniMemory
+
+load_dotenv()
+config = {
+    'embedder': {'model': os.environ['SILICONFLOW_EMBEDDING_MODEL'], 'dimensions': 1024},
+    'vector_store': {'provider': 'qdrant', 'path': './data/agent'},
+    'llm': {'model': os.environ['SILICONFLOW_LLM_MODEL']},
+}
+with MiniMemory.from_config(config) as memory:
+    ids = memory.add(user_id='u1', infer=True, messages=[
+        {'role': 'user', 'content': '我在上海工作，本周在北京出差到周日。'},
+    ])
+    print(ids, memory.search('工作地点', user_id='u1'))
+```
+
+`MiniMemory.add(text, user_id=...)` 直存返回已有或新建 ID。推理模式仅返回新增 ID，空列表表示没有新增，提取失败会抛出异常。`recent` 由应用按用户提供。SHA-256 摘要覆盖首尾去空白的正文与截止日，同义改写依赖模型判断。查重和写入分步执行，不保证并发唯一性。临时事实在截止日当天仍可检索，默认按 UTC 日期过滤。
 
 ## 设计决策
 
@@ -59,7 +83,7 @@ with QdrantVectorStore(path, model, len(query)) as store:
 uv run --locked python recall.py
 ```
 
-`add` 每次生成新的 UUID。重复执行写入会产生多条记录。Qdrant Local 同一数据目录应由一个客户端持有，使用 `with` 可在结束时释放文件锁。
+直接调用底层 `store.add` 会跳过 `MiniMemory` 的查重步骤，每次写入都生成新的 UUID。Qdrant Local 同一数据目录应由一个客户端持有，使用 `with` 可在结束时释放文件锁。
 
 ## 模块边界
 

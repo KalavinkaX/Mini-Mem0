@@ -23,6 +23,12 @@ class VectorStoreConfig(_Config):
     path: Path
 
 
+class LLMConfig(_Config):
+    provider: Literal['openai_compatible'] = 'openai_compatible'
+    model: str = Field(min_length=1)
+
+
 class MemoryConfig(_Config):
     embedder: EmbeddingConfig
     vector_store: VectorStoreConfig
+    llm: LLMConfig | None = None
