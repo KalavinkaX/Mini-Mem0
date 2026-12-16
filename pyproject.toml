@@ -9,6 +9,11 @@ dependencies = [
     "qdrant-client>=1.12,<2",
 ]
 
+[project.optional-dependencies]
+agent = [
+    "langgraph>=1,<2",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
