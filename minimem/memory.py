@@ -76,16 +76,60 @@ class MiniMemory:
             return list(known.values()) if include_existing else []
         vectors = self.embedder.embed_batch([record.text for record in pending]) # 对新增记忆内容进行向量化
         return self.store.add_batch(user_id=user_id, records=pending, vectors=vectors)
-
-    def search(self, query: str, *, user_id: str, top_k: int = 5,
-               as_of: date | None = None) -> list[Hit]:
+    
+    def get(self, memory_id: str, *, user_id: str) -> dict | None:
+        """精确定位记忆(memory_id): 管理接口允许查看自己的过期记录，不返回向量。"""
         self._check_scope(user_id)
+        return self.store.get(memory_id, user_id=user_id)
+
+    _UNSET = object()
+
+    def update(self, memory_id: str, *, user_id: str, text: str | None = None,
+               expires_on=_UNSET) -> dict:
+        """省略 expires_on 保持原日期，传 None 清除期限。"""
+        current = self.get(memory_id, user_id=user_id)
+        if current is None:
+            raise KeyError('记忆不存在')
+        if text is None:
+            text = current['text']
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError('文本不能为空')
+        old_expiry = current.get('expires_on')
+        if expires_on is self._UNSET:
+            expires_on = date.fromisoformat(old_expiry) if old_expiry else None
+        elif expires_on is not None and type(expires_on) is not date:
+            raise ValueError('expires_on 应为 date 或 None')
+        record = Record(text, expires_on)
+        if text == current['text'] and (expires_on.isoformat() if expires_on else None) == old_expiry:
+            return current
+        if record.digest != current.get('hash') and self.store.lookup(user_id, {record.digest}):
+            raise ValueError('同一用户已有相同正文与截止日的记忆')
+        vector = self.embedder.embed(text) if text != current['text'] else None
+        return self.store.update(memory_id, user_id=user_id, record=record, vector=vector)
+
+    def delete(self, memory_id: str, *, user_id: str) -> bool:
+        self._check_scope(user_id)
+        return self.store.delete(memory_id, user_id=user_id)
+
+    def search(self,
+               query: str,
+               *,
+               user_id: str,
+               top_k: int = 5,
+               as_of: date | None = None,
+               threshold: float | None = None
+               ) -> list[Hit]:
+        """按语义检索记忆。as_of 用于排除过期记忆，threshold 用于过滤相似度低的结果。"""
+        self._check_scope(user_id)
+        if threshold is not None and (type(threshold) not in (int, float) or not -1 <= threshold <= 1):
+            raise ValueError('余弦相似度阈值必须在 [-1, 1] 之间')
         if top_k < 1:
             raise ValueError('top_k 必须为正数')
         if not isinstance(query, str) or not query.strip():
             raise ValueError('文本不能为空')
         vector = self.embedder.embed(query)
-        return self.store.search(user_id=user_id, vector=vector, top_k=top_k, as_of=as_of)
+        hits = self.store.search(user_id=user_id, vector=vector, top_k=top_k, as_of=as_of)
+        return hits if threshold is None else [hit for hit in hits if hit.score >= threshold]
 
     def close(self):
         self._closed = True

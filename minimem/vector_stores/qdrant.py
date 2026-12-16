@@ -56,5 +56,28 @@ class QdrantVectorStore(BaseVectorStore):
         )
         return [Hit(str(p.id), p.payload['text'], p.score) for p in result.points]
 
+    def _selector(self, memory_id, user_id):
+        return models.Filter(must=[self._scope(user_id), models.HasIdCondition(has_id=[memory_id])]) # 新增user_id + memory_id联合查询过滤，避免误删其他用户的同名记忆
+
+    def _get(self, memory_id, user_id):
+        points, _ = self.client.scroll(self.collection, scroll_filter=self._selector(memory_id, user_id),
+                                       limit=1, with_vectors=False, with_payload=True)
+        return dict(id=memory_id, **points[0].payload) if points else None
+
+    def _replace(self, memory_id, user_id, payload, vector):
+        if vector is None:
+            self.client.set_payload(self.collection, payload=payload,
+                                    points=self._selector(memory_id, user_id), wait=True)
+        else:
+            # BaseVectorStore.update 已确认本地集合中该 ID 的所有者。
+            self._insert_batch([(memory_id, payload, vector)])
+
+    def _delete(self, memory_id, user_id):
+        if self._get(memory_id, user_id) is None:
+            return False
+        self.client.delete(self.collection, points_selector=models.FilterSelector(
+            filter=self._selector(memory_id, user_id)), wait=True)
+        return True
+
     def close(self):
         self.client.close()

@@ -3,6 +3,7 @@ import json
 import math
 from heapq import nlargest
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from .base import BaseVectorStore, Hit, Record
 
@@ -29,6 +30,44 @@ class LocalVectorStore(BaseVectorStore):
                     row = json.loads(line)
                     if row['user_id'] == user_id:
                         yield row
+
+    def _get(self, memory_id, user_id):
+        for row in self._rows(user_id):
+            if row['id'] == memory_id:
+                row.pop('vector')
+                return row
+        return None
+
+    def _rewrite(self, memory_id, user_id, payload=None, vector=None):
+        if not self.file.exists():
+            return False
+        found = False
+        temp = NamedTemporaryFile('w', dir=self.file.parent, encoding='utf-8', delete=False)
+        try:
+            with temp, self.file.open(encoding='utf-8') as source:
+                for line in source:
+                    row = json.loads(line)
+                    if row['id'] != memory_id or row['user_id'] != user_id:
+                        temp.write(line)
+                        continue
+                    found = True
+                    if payload is not None:
+                        row.update(payload)
+                        if vector is not None:
+                            row['vector'] = vector
+                        temp.write(json.dumps(row, ensure_ascii=False) + '\n')
+            if found:
+                Path(temp.name).replace(self.file)
+            return found
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
+
+    def _replace(self, memory_id, user_id, payload, vector):
+        if not self._rewrite(memory_id, user_id, payload, vector):
+            raise KeyError('记忆不存在')
+
+    def _delete(self, memory_id, user_id):
+        return self._rewrite(memory_id, user_id)
 
     def _lookup(self, user_id, hashes):
         found = {}

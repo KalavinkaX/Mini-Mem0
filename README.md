@@ -28,6 +28,14 @@ with MiniMemory.from_config(config) as memory:
 
 `MiniMemory.add(text, user_id=...)` 直存返回已有或新建 ID。推理模式仅返回新增 ID，空列表表示没有新增，提取失败会抛出异常。`recent` 由应用按用户提供。SHA-256 摘要覆盖首尾去空白的正文与截止日，同义改写依赖模型判断。查重和写入分步执行，不保证并发唯一性。临时事实在截止日当天仍可检索，默认按 UTC 日期过滤。
 
+## 记忆生命周期
+
+所有操作均需传入可信的 `user_id`。`memory.get(key, user_id=uid)` 返回不含向量的记录，允许管理过期事实。无权访问和记录不存在均返回 `None`。`memory.delete(key, user_id=uid)` 仅删除当前集合的记录，首次成功返回 `True`，再次调用返回 `False`。
+
+`memory.update(key, user_id=uid, text='用户在上海工作')` 保留 ID 和创建时间。省略 `expires_on` 保留期限，传入 `datetime.date` 设置截止日，传 `None` 清除期限。仅改日期时复用向量。找不到记录时抛出 `KeyError`，与其他记录重复时抛出 `ValueError`。本地后端按单写者使用，更新不保留历史版本。
+
+`memory.search(query, user_id=uid, threshold=0.7)` 可按余弦相似度下限筛选，包含边界。阈值需根据实际模型和标注样本校准。
+
 ## 设计决策
 
 | 问题 | 实现 | 取舍 |

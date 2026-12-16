@@ -82,6 +82,45 @@ class BaseVectorStore(ABC):
     @abstractmethod
     def _search(self, user_id, vector, top_k, day) -> list[Hit]: ...
 
+    @staticmethod
+    def _check_key(memory_id: str, user_id: str):
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError('缺少 user_id')
+        if not isinstance(memory_id, str) or not memory_id.strip():
+            raise ValueError('缺少 memory_id')
+
+    def get(self, memory_id: str, *, user_id: str) -> dict | None:
+        self._check_key(memory_id, user_id)
+        return self._get(memory_id, user_id)
+
+    def update(self, memory_id: str, *, user_id: str, record: Record,
+               vector: list[float] | None = None) -> dict:
+        current = self.get(memory_id, user_id=user_id)
+        if current is None:
+            raise KeyError('记忆不存在')
+        if not record.text.strip() or (record.text != current['text'] and vector is None):
+            raise ValueError('修改正文需要非空文本和新向量')
+        if vector is not None:
+            self._validate(user_id, vector)
+        payload = record.payload(user_id)
+        payload['created_at'] = current.get('created_at')
+        payload['updated_at'] = datetime.now(UTC).isoformat()
+        self._replace(memory_id, user_id, payload, vector)
+        return dict(id=memory_id, **payload)
+
+    def delete(self, memory_id: str, *, user_id: str) -> bool:
+        self._check_key(memory_id, user_id)
+        return self._delete(memory_id, user_id)
+
+    @abstractmethod
+    def _get(self, memory_id, user_id): ...
+
+    @abstractmethod
+    def _replace(self, memory_id, user_id, payload, vector): ...
+
+    @abstractmethod
+    def _delete(self, memory_id, user_id): ...
+
     def close(self):
         pass
 
