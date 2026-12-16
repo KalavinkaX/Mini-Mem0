@@ -6,6 +6,7 @@ from .embeddings import BaseEmbedding
 from .extraction import FactExtractor, Message
 from .factory import create_embedder, create_store
 from .llms import BaseLLM, create_llm
+from .retrieval import bm25, rank
 from .vector_stores.base import BaseVectorStore, Hit, Record
 
 
@@ -117,19 +118,46 @@ class MiniMemory:
                user_id: str,
                top_k: int = 5,
                as_of: date | None = None,
-               threshold: float | None = None
+               threshold: float | None = None,
+               mode: str = 'semantic',
+               candidate_k: int | None = None,
+               explain: bool = False,
                ) -> list[Hit]:
-        """按语义检索记忆。as_of 用于排除过期记忆，threshold 用于过滤相似度低的结果。"""
+        """检索当前用户的有效记忆，threshold 仅限制语义分支。
+
+        semantic：纯向量检索（默认）。
+        bm25：纯关键词检索，无需调用 Embedding。
+        boost：仅对语义候选增加关键词得分。
+        rrf：合并语义和关键词候选，按两路排名融合。
+        """
         self._check_scope(user_id)
+        if mode not in ('semantic', 'bm25', 'boost', 'rrf'):
+            raise ValueError('未知检索模式')
+        if mode == 'bm25' and threshold is not None:
+            raise ValueError('纯 BM25 不支持余弦阈值')
+        if type(top_k) is not int or top_k < 1:
+            raise ValueError('top_k 必须为正整数')
+        if candidate_k is not None and (type(candidate_k) is not int or candidate_k < top_k):
+            raise ValueError('candidate_k 必须为不小于 top_k 的整数')
         if threshold is not None and (type(threshold) not in (int, float) or not -1 <= threshold <= 1):
             raise ValueError('余弦相似度阈值必须在 [-1, 1] 之间')
-        if top_k < 1:
-            raise ValueError('top_k 必须为正数')
         if not isinstance(query, str) or not query.strip():
             raise ValueError('文本不能为空')
-        vector = self.embedder.embed(query)
-        hits = self.store.search(user_id=user_id, vector=vector, top_k=top_k, as_of=as_of)
-        return hits if threshold is None else [hit for hit in hits if hit.score >= threshold]
+        day = as_of or datetime.now(UTC).date()
+        limit = candidate_k or max(60, top_k * 4)
+        semantic, lexical = [], []
+        if mode != 'bm25':
+            semantic = self.store.search(user_id=user_id, vector=self.embedder.embed(query),
+                                         top_k=top_k if mode == 'semantic' else limit, as_of=day)
+            if threshold is not None:
+                semantic = [hit for hit in semantic if hit.score >= threshold]
+            if mode == 'semantic' and not explain:
+                return semantic
+        if mode != 'semantic':
+            lexical = bm25(query, self.store.documents(user_id=user_id, as_of=day))
+            if mode == 'rrf':
+                lexical = lexical[:limit]
+        return rank(mode, semantic, lexical, top_k, explain)
 
     def close(self):
         self._closed = True

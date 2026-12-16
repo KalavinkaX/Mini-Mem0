@@ -48,11 +48,26 @@ class QdrantVectorStore(BaseVectorStore):
             if offset is None:
                 return found
 
-    def _search(self, user_id, vector, top_k, day):
+    def _active(self, user_id, day):
         expired = models.FieldCondition(key='expiry_day', range=models.Range(lt=day))
+        return models.Filter(must=[self._scope(user_id)], must_not=[expired])
+
+    def _documents(self, user_id, day):
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                self.collection, scroll_filter=self._active(user_id, day), limit=128,
+                offset=offset, with_vectors=False, with_payload=['text'],
+            )
+            for point in points:
+                yield str(point.id), point.payload['text']
+            if offset is None:
+                return
+
+    def _search(self, user_id, vector, top_k, day):
         result = self.client.query_points(
             collection_name=self.collection, query=vector, limit=top_k,
-            query_filter=models.Filter(must=[self._scope(user_id)], must_not=[expired]), with_payload=True,
+            query_filter=self._active(user_id, day), with_payload=True,
         )
         return [Hit(str(p.id), p.payload['text'], p.score) for p in result.points]
 

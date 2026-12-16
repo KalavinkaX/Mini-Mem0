@@ -77,13 +77,20 @@ class LocalVectorStore(BaseVectorStore):
                 found[digest] = row['id']
         return found
 
+    def _active(self, user_id, day):
+        for row in self._rows(user_id):
+            if row.get('expiry_day') is None or row['expiry_day'] >= day:
+                yield row
+
+    def _documents(self, user_id, day):
+        for row in self._active(user_id, day):
+            yield row['id'], row['text']
+
     def _search(self, user_id, vector, top_k, day):
         norm = math.hypot(*vector)
 
         def hits():
-            for row in self._rows(user_id):
-                if row.get('expiry_day') is not None and row['expiry_day'] < day:
-                    continue
+            for row in self._active(user_id, day):
                 other = row['vector']
                 score = math.sumprod(vector, other) / (norm * math.hypot(*other))
                 yield Hit(row['id'], row['text'], score)

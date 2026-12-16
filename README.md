@@ -36,6 +36,19 @@ with MiniMemory.from_config(config) as memory:
 
 `memory.search(query, user_id=uid, threshold=0.7)` 可按余弦相似度下限筛选，包含边界。阈值需根据实际模型和标注样本校准。
 
+## 检索策略
+
+`memory.search('BGE-M3', user_id='u1', mode='rrf', top_k=3, candidate_k=60, explain=True)` 返回带 `hit.explanation` 的结果。明细提供两路排名、余弦分、BM25 原始分及各自对最终分数的贡献。不同模式的分数尺度不同。
+
+| mode | 候选与评分 |
+| --- | --- |
+| `semantic`（默认） | 余弦相似度，保留原检索行为 |
+| `bm25` | 用户有效记忆中的关键词匹配，无需调用 Embedding |
+| `boost` | 仅重排语义候选，得分为 `cosine + bm25 / (1 + bm25)` |
+| `rrf` | 合并两路候选，每路命中贡献 `1 / (60 + rank)`，排名从 1 开始，同分优先语义顺序 |
+
+混合模式候选数默认 `max(60, 4 * top_k)`。`threshold` 只限制语义分支，RRF 仍可通过关键词独立召回。纯 BM25 不接受余弦阈值。两路共用用户和有效期过滤。BM25 使用 Jieba 切分中文，完整保留 `BGE-M3` 等技术标识。每次查询仅对该用户的有效正文建立临时内存索引，调用 SQLite FTS5 的 `bm25()`，分数取反后越大越相关。需要 Python 的 SQLite 支持 FTS5，适合小规模语料。
+
 ## 设计决策
 
 | 问题 | 实现 | 取舍 |

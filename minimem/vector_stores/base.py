@@ -30,6 +30,7 @@ class Hit:
     id: str
     text: str
     score: float
+    explanation: dict[str, float | int | None] | None = None
 
 
 class BaseVectorStore(ABC):
@@ -64,6 +65,15 @@ class BaseVectorStore(ABC):
         if not isinstance(user_id, str) or not user_id.strip():
             raise ValueError('缺少 user_id')
         return self._lookup(user_id, hashes) if hashes else {}
+
+    def documents(self, *, user_id: str, as_of: date):
+        """词法检索只能访问当前用户在指定日期未过期的正文。"""
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError('缺少 user_id')
+        return self._documents(user_id, as_of.toordinal())
+
+    def _documents(self, user_id, day):
+        raise NotImplementedError('该存储未实现词法检索')
 
     def search(self, *, user_id: str, vector: list[float], top_k: int = 5,
                as_of: date | None = None) -> list[Hit]:
